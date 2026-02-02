@@ -1,9 +1,9 @@
 opencv-python
 pytesseract
-torch
-torchvision
-ultralytics
-streamlit
-ezdxf
-openpyxl
 pdf2image
+pillow
+ultralytics
+openpyxl
+numpy
+scikit-image
+pyyaml

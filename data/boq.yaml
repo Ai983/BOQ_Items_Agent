@@ -1,0 +1,11 @@
+path: data
+train: images/train
+val: images/val
+names:
+  0: wall
+  1: partition
+  2: door
+  3: window
+  4: chair
+  5: desk
+  6: table

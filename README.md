@@ -1,68 +1,93 @@
-## BOQ Quantity Extraction Agent (CLI)
+# BOQ Items Agent
 
-CLI tool for extracting BOQ quantities from architectural layout PDFs or image plans.
-It uses OpenCV for contours, Tesseract OCR for room labels/scale text, and YOLOv8 for walls/partitions, then exports grouped quantities with audit trails.
+AI-assisted Quantity Takeoff / BOQ generator for 2D architectural plans (PDF/images). The pipeline extracts rooms, wall/partition quantities, and furniture counts with audit trails and debug overlays.
 
-### Requirements
+## Key Features
 
-- **Python**: 3.10+
-- **Core libraries** (install in your own environment):
-  - `opencv-python`
-  - `pytesseract`
-  - `pdf2image`
-  - `openpyxl`
-  - `ultralytics` (and its PyTorch dependencies)
+- **Scale calibration** from dimension annotations (OCR + nearest dimension line). Scale notes like `1:100` are detected but **not** treated as px/ft.
+- **Room extraction** via wall masks, gap closing, and free-space flood fill.
+- **Wall/partition measurement** using segmentation masks + skeletonization.
+- **Audit trail** on every computed quantity.
+- **Debug overlays** saved to `output/debug/page_*/`.
 
-Example installation:
+## Installation
 
 ```bash
-pip install opencv-python pytesseract pdf2image openpyxl ultralytics
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
 ```
 
-> Tesseract itself must be installed on your OS (and available on PATH) for OCR to work.
+> Install Tesseract separately and ensure it is available on PATH.
 
-### Basic usage
-
-Process a PDF plan and export `boq_output.xlsx`:
+## Inference (CLI)
 
 ```bash
-python3 boq_agent.py --input sample_plans/<test_plan>.pdf \
-  --default-floor-material Tile \
-  --default-ceiling-material POP \
-  --wall-finish-material Paint \
-  --partition-material Gypsum \
+python -m boq_items_agent.cli \
+  --input sample_plans/plan.pdf \
+  --output output/boq_output.xlsx \
   --wall-height 9 \
   --partition-height 9 \
-  --yolo-model models/boq_yolov8.pt \
-  --output boq_output.xlsx \
-  --debug-csv
+  --partition-sides 2 \
+  --yolo-seg-model models/boq_seg/best.pt \
+  --yolo-det-model models/boq_det/best.pt \
+  --conf-thres 0.25 \
+  --iou-thres 0.45 \
+  --room-min-area-sqft 15 \
+  --debug
 ```
 
-Key options:
+Outputs:
 
-- `--input`: PDF or raster image plan.
-- `--dpi`: Render DPI for PDFs (default 300).
-- `--scale`: Override pixels-per-foot scale. If omitted, the agent tries to infer it from OCR:
-  - `Scale 1:100` style notes.
-  - Dimension text like `10'-0"`.
-- `--yolo-model`: Path to YOLOv8 `.pt` weights (walls/partitions).
-- `--partition-labels`, `--wall-labels`: Comma-separated YOLO class names to treat as partitions or walls.
-- `--debug-csv`: Also write `rooms_debug.csv` and `walls_debug.csv` in the same output folder.
+- `output/boq_output.xlsx` (or CSV if `--output` ends with `.csv`)
+- `output/rooms_debug.csv`, `output/walls_debug.csv` (when `--debug`)
+- `output/debug/page_*/rooms_overlay.png`
+- `output/debug/page_*/walls_overlay.png`
+- `output/debug/page_*/scale_overlay.png`
 
-### Output
+### Manual scale override
 
-The main BOQ table (`boq_output.xlsx` or CSV) has:
+If calibration fails, supply `--scale` (px/ft). The audit trail will record the override.
 
-- **Item Type**
-- **Material**
-- **Quantity**
-- **Unit**
-- **Audit**
+## Training (YOLO Segmentation)
 
-Rooms are detected from contours; areas and perimeters are scaled using pixels-per-foot.  
-Wall finish and partition quantities are computed from wall segments (Hough + YOLO) and YOLO partition runs respectively.
+Dataset template lives at `data/boq.yaml`.
 
-When `--debug-csv` is enabled:
+```bash
+python scripts/train_yolo_boq.py \
+  --data data/boq.yaml \
+  --model yolov8n-seg.pt \
+  --epochs 200 \
+  --imgsz 1024 \
+  --batch 8 \
+  --device 0
+```
 
-- `rooms_debug.csv`: One row per detected room with polygon vertices and audit string.
-- `walls_debug.csv`: One row per wall/partition segment with start/end coordinates and kind.
+Outputs:
+- `models/boq_seg/best.pt`
+- `models/boq_seg/last.pt`
+
+## Dataset Utilities
+
+Validate labels and visualize annotations:
+
+```bash
+python scripts/yolo_utils.py --data data/boq.yaml
+python scripts/yolo_utils.py --data data/boq.yaml --visualize \
+  --image data/images/val/example.png \
+  --label data/labels/val/example.txt \
+  --output output/annotation_vis.png
+```
+
+## Debug Overlay Explanation
+
+- **rooms_overlay.png**: room polygons + labels
+- **walls_overlay.png**: skeletonized wall/partition runs (summary)
+- **scale_overlay.png**: px/ft calibration summary
+
+## Notes & Assumptions
+
+- Wall finish area is computed as `room perimeter * wall height`.
+- Partition area is computed as `partition length * partition height * sides`.
+- If segmentation models are missing, the pipeline continues with warnings and reduced quantities.
+
